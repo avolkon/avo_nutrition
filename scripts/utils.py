@@ -116,7 +116,9 @@ class MultimodalCalorieModel(nn.Module):
             for param in self.text_encoder.parameters():
                 param.requires_grad = False
 
-    def encode_text(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+    def encode_text(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor
+    ) -> torch.Tensor:
         """Усредняет скрытые состояния DistilBERT по маске внимания."""
         hidden = self.text_encoder(
             input_ids=input_ids, attention_mask=attention_mask
@@ -135,7 +137,9 @@ class MultimodalCalorieModel(nn.Module):
     ) -> torch.Tensor:
         """Возвращает предсказанные калории формы [B, 1]."""
         image_feat = self.image_projection(self.image_encoder(image))
-        text_feat = self.text_projection(self.encode_text(input_ids, attention_mask))
+        text_feat = self.text_projection(
+            self.encode_text(input_ids, attention_mask)
+        )
         parts = [image_feat, text_feat]
         if self.mass_projection is not None:
             if mass_norm is None:
@@ -151,9 +155,18 @@ def build_optimizer(model: MultimodalCalorieModel, cfg: Config) -> AdamW:
     groups = [
         {"params": list(model.text_encoder.parameters()), "lr": cfg.TEXT_LR},
         {"params": list(model.image_encoder.parameters()), "lr": cfg.IMAGE_LR},
-        {"params": list(model.text_projection.parameters()), "lr": cfg.CLASSIFIER_LR},
-        {"params": list(model.image_projection.parameters()), "lr": cfg.CLASSIFIER_LR},
-        {"params": list(model.classifier.parameters()), "lr": cfg.CLASSIFIER_LR},
+        {
+            "params": list(model.text_projection.parameters()),
+            "lr": cfg.CLASSIFIER_LR,
+        },
+        {
+            "params": list(model.image_projection.parameters()),
+            "lr": cfg.CLASSIFIER_LR,
+        },
+        {
+            "params": list(model.classifier.parameters()),
+            "lr": cfg.CLASSIFIER_LR,
+        },
     ]
     if model.mass_projection is not None:
         groups.append(
@@ -168,14 +181,22 @@ def build_optimizer(model: MultimodalCalorieModel, cfg: Config) -> AdamW:
 def _batch_to_device(batch: dict, device: torch.device) -> dict:
     """Переносит тензоры батча на устройство."""
     moved = dict(batch)
-    for key in ("image", "input_ids", "attention_mask", "calories", "mass", "mass_norm"):
+    keys = (
+        "image",
+        "input_ids",
+        "attention_mask",
+        "calories",
+        "mass",
+        "mass_norm",
+    )
+    for key in keys:
         if key in moved:
             moved[key] = moved[key].to(device)
     return moved
 
 
 def fit_mass_baseline(train_df: pd.DataFrame) -> tuple[float, float]:
-    """Линейная оценка калорий по массе только на train: calories ≈ a * mass + b."""
+    """Линейная оценка калорий по массе на train: a * mass + b."""
     mass = train_df["total_mass"].to_numpy(dtype=np.float64)
     calories = train_df["total_calories"].to_numpy(dtype=np.float64)
     if len(mass) < 2 or float(np.std(mass)) < 1e-6:
@@ -207,7 +228,7 @@ def calories_from_model_output(
     raw_pred: torch.Tensor,
     batch: dict,
 ) -> torch.Tensor:
-    """Переводит выход головы в калории: при residual добавляет линейную базу по массе."""
+    """Переводит выход головы в калории, добавляя базу по массе."""
     pred = raw_pred.squeeze(-1)
     if model.cfg.MASS_RESIDUAL and model.cfg.USE_MASS:
         base = mass_baseline_tensor(
@@ -218,13 +239,18 @@ def calories_from_model_output(
 
 
 @torch.no_grad()
-def evaluate(model: MultimodalCalorieModel, loader: DataLoader, device: torch.device) -> float:
+def evaluate(
+    model: MultimodalCalorieModel,
+    loader: DataLoader,
+    device: torch.device,
+) -> float:
     """Считает MAE на загрузчике."""
     model.eval()
     metric = torchmetrics.MeanAbsoluteError().to(device)
     for batch in loader:
         batch = _batch_to_device(batch, device)
-        pred = calories_from_model_output(model, _forward_batch(model, batch), batch)
+        raw_pred = _forward_batch(model, batch)
+        pred = calories_from_model_output(model, raw_pred, batch)
         metric.update(pred, batch["calories"])
     return float(metric.compute().item())
 
@@ -241,7 +267,9 @@ def predict_loader(
     for batch in loader:
         batch_dev = _batch_to_device(batch, device)
         pred = (
-            calories_from_model_output(model, _forward_batch(model, batch_dev), batch_dev)
+            calories_from_model_output(
+                model, _forward_batch(model, batch_dev), batch_dev
+            )
             .detach()
             .cpu()
             .numpy()
@@ -263,7 +291,7 @@ def predict_loader(
 
 
 def load_tokenizer(cfg: Config):
-    """Загружает токенизатор DistilBERT или собирает простой словарь для FAST."""
+    """Загружает токенизатор DistilBERT или простой словарь для FAST."""
     if cfg.PRETRAINED:
         return AutoTokenizer.from_pretrained(cfg.TEXT_MODEL)
     return _SimpleTokenizer()
@@ -303,12 +331,16 @@ class _SimpleTokenizer:
         }
 
 
-def _prepare_frames(cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def _prepare_frames(
+    cfg: Config,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Готовит таблицы train/val/test. Test в обучение не попадает."""
     if cfg.FAST:
         data_root = Path(cfg.DATA_ROOT)
         if not (data_root / "dish.csv").is_file():
-            make_synthetic_dataset(data_root, n_train=8, n_test=4, seed=cfg.SEED)
+            make_synthetic_dataset(
+                data_root, n_train=8, n_test=4, seed=cfg.SEED
+            )
         cfg.DATA_ROOT = str(data_root)
     else:
         resolved = ensure_dataset(cfg.DATA_ROOT, download=True)
@@ -321,8 +353,10 @@ def _prepare_frames(cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFra
     return dish, train_df, val_df, test_df
 
 
-def train(config: str | Path | Config | dict[str, Any] | None = None) -> dict[str, Any]:
-    """Полный цикл обучения по конфигу: seed, данные, train/val, сохранение модели."""
+def train(
+    config: str | Path | Config | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Полный цикл обучения по конфигу: seed, данные, train/val, модель."""
     cfg = load_config(config)
     set_seed(cfg.SEED)
     device = resolve_device(cfg)
@@ -377,7 +411,8 @@ def train(config: str | Path | Config | dict[str, Any] | None = None) -> dict[st
     print(f"=== Обучение {cfg.NAME} ===")
     print(f"устройство={device} | обучаемых параметров={n_trainable:,}")
     print(
-        f"размеры train/val/test = {len(train_df)}/{len(val_df)}/{len(test_df)} "
+        "размеры train/val/test = "
+        f"{len(train_df)}/{len(val_df)}/{len(test_df)} "
         f"(test в обучении не используется)"
     )
     print(
@@ -386,7 +421,8 @@ def train(config: str | Path | Config | dict[str, Any] | None = None) -> dict[st
     )
     if cfg.USE_MASS and cfg.MASS_RESIDUAL:
         print(
-            f"база по массе на train: calories ≈ {mass_coef:.4f} * mass + {mass_intercept:.2f}"
+            "база по массе на train: calories ≈ "
+            f"{mass_coef:.4f} * mass + {mass_intercept:.2f}"
         )
 
     for epoch in range(1, cfg.EPOCHS + 1):
@@ -403,7 +439,9 @@ def train(config: str | Path | Config | dict[str, Any] | None = None) -> dict[st
             if cfg.MASS_RESIDUAL and cfg.USE_MASS:
                 target = (
                     batch["calories"]
-                    - mass_baseline_tensor(batch["mass"], mass_coef, mass_intercept)
+                    - mass_baseline_tensor(
+                        batch["mass"], mass_coef, mass_intercept
+                    )
                 ).unsqueeze(-1)
             else:
                 target = batch["calories"].unsqueeze(-1)
@@ -412,7 +450,10 @@ def train(config: str | Path | Config | dict[str, Any] | None = None) -> dict[st
             if cfg.GRAD_CLIP > 0:
                 nn.utils.clip_grad_norm_(model.parameters(), cfg.GRAD_CLIP)
             optimizer.step()
-            running_abs += torch.abs(calories_hat.detach() - batch["calories"]).sum().item()
+            abs_err = torch.abs(
+                calories_hat.detach() - batch["calories"]
+            ).sum().item()
+            running_abs += abs_err
             n_seen += int(batch["calories"].numel())
             steps += 1
             if cfg.MAX_STEPS and steps >= cfg.MAX_STEPS:
@@ -497,7 +538,9 @@ def load_model_from_checkpoint(
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     try:
-        ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
+        ckpt = torch.load(
+            checkpoint_path, map_location=device, weights_only=False
+        )
     except TypeError:
         ckpt = torch.load(checkpoint_path, map_location=device)
     cfg = load_config(ckpt["cfg"])
@@ -530,9 +573,10 @@ def build_eval_loader(
 
 def top_k_errors(pred_df: pd.DataFrame, k: int = 5) -> pd.DataFrame:
     """Возвращает k блюд с наибольшей абсолютной ошибкой."""
-    return pred_df.sort_values("abs_err", ascending=False).head(k).reset_index(drop=True)
+    ordered = pred_df.sort_values("abs_err", ascending=False)
+    return ordered.head(k).reset_index(drop=True)
 
 
 def make_collate(pad_id: int = 0):
-    """Собирает collate_fn; pad_id оставлен для совместимости с partial из шаблона."""
+    """Собирает collate_fn; pad_id оставлен для совместимости с шаблоном."""
     return partial(collate_calories)

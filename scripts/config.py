@@ -65,7 +65,8 @@ class Config:
 def default_config() -> Config:
     """Собирает конфиг с учётом переменной окружения NUTRITION_FAST."""
     cfg = Config()
-    if os.environ.get("NUTRITION_FAST", "").strip() in {"1", "true", "True", "yes"}:
+    fast_flag = os.environ.get("NUTRITION_FAST", "").strip()
+    if fast_flag in {"1", "true", "True", "yes"}:
         cfg = apply_fast_mode(cfg)
     return cfg
 
@@ -100,7 +101,9 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     return Config(**{k: v for k, v in raw.items() if k in allowed})
 
 
-def load_config(config: str | Path | Config | dict[str, Any] | None = None) -> Config:
+def load_config(
+    config: str | Path | Config | dict[str, Any] | None = None,
+) -> Config:
     """Читает конфиг из файла, словаря или объекта Config."""
     if config is None:
         return default_config()
@@ -118,7 +121,8 @@ def load_config(config: str | Path | Config | dict[str, Any] | None = None) -> C
         else:
             raw = json.loads(text)
         cfg = config_from_dict(raw)
-    if os.environ.get("NUTRITION_FAST", "").strip() in {"1", "true", "True", "yes"}:
+    fast_flag = os.environ.get("NUTRITION_FAST", "").strip()
+    if fast_flag in {"1", "true", "True", "yes"}:
         cfg = apply_fast_mode(cfg)
     return cfg
 

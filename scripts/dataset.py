@@ -42,12 +42,12 @@ def is_nutrition_root(path: str | Path) -> bool:
 
 
 def image_path_for_dish(data_root: str | Path, dish_id: str) -> str:
-    """Собирает путь data/images/<dish_id>/rgb.png относительно корня данных."""
+    """Собирает путь data/images/<dish_id>/rgb.png от корня данных."""
     return os.path.join(str(data_root), "images", str(dish_id), "rgb.png")
 
 
 def find_data_root(candidates: list[str | Path] | None = None) -> Path | None:
-    """Ищет готовый корень датасета среди типичных путей, включая /kaggle/input."""
+    """Ищет корень датасета среди типичных путей, включая /kaggle/input."""
     search: list[Path] = []
     if candidates:
         search.extend(Path(c) for c in candidates)
@@ -88,7 +88,8 @@ def find_data_root(candidates: list[str | Path] | None = None) -> Path | None:
 
 def _http_get_json(url: str, timeout: int = 60) -> dict:
     """Читает JSON по HTTP с понятной ошибкой."""
-    req = urllib.request.Request(url, headers={"User-Agent": "nutrition-practicum/1.0"})
+    headers = {"User-Agent": "nutrition-practicum/1.0"}
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -102,7 +103,9 @@ def resolve_yandex_download_url(public_key: str = YANDEX_PUBLIC_KEY) -> str:
     payload = _http_get_json(api)
     href = payload.get("href")
     if not href:
-        raise RuntimeError("Публичный API Яндекс Диска не вернул ссылку на скачивание.")
+        raise RuntimeError(
+            "Публичный API Яндекс Диска не вернул ссылку на скачивание."
+        )
     return href
 
 
@@ -121,16 +124,18 @@ def download_file_with_retries(
             req = urllib.request.Request(
                 url, headers={"User-Agent": "nutrition-practicum/1.0"}
             )
-            with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
-                shutil.copyfileobj(resp, out, length=1024 * 1024)
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                with dest.open("wb") as out:
+                    shutil.copyfileobj(resp, out, length=1024 * 1024)
             size = dest.stat().st_size
             if size != expected_size:
                 raise IOError(
-                    f"Размер {dest.name} = {size} байт, ожидалось {expected_size}."
+                    f"Размер {dest.name} = {size} байт, "
+                    f"ожидалось {expected_size}."
                 )
             print(f"Файл сохранён: {dest} ({size} байт)")
             return dest
-        except Exception as exc:  # noqa: BLE001 — повтор при любой сетевой ошибке
+        except Exception as exc:  # noqa: BLE001
             last_error = exc
             print(f"Ошибка скачивания: {exc}")
             if dest.exists():
@@ -175,7 +180,7 @@ def ensure_dataset(
     zip_path: str | Path | None = None,
     download: bool = True,
 ) -> Path:
-    """Готовит датасет: локальный каталог, /kaggle/input или скачивание архива."""
+    """Готовит датасет: локальный каталог, вход Kaggle или скачивание."""
     data_root = Path(data_root)
     found = find_data_root([data_root])
     if found is not None:
@@ -195,20 +200,25 @@ def ensure_dataset(
     archive = next((p for p in zip_candidates if p.is_file()), None)
 
     if archive is None and download:
-        work_dir = Path("/kaggle/working") if Path("/kaggle/working").is_dir() else Path(".")
+        if Path("/kaggle/working").is_dir():
+            work_dir = Path("/kaggle/working")
+        else:
+            work_dir = Path(".")
         archive = work_dir / DATASET_ZIP_NAME
         href = resolve_yandex_download_url()
         download_file_with_retries(href, archive, DATASET_ZIP_SIZE)
 
     if archive is None:
         raise FileNotFoundError(
-            "Датасет не найден. Положите data/ рядом с ноутбуком или включите Internet."
+            "Датасет не найден. Положите data/ рядом с ноутбуком "
+            "или включите Internet."
         )
 
     size = archive.stat().st_size
     if size != DATASET_ZIP_SIZE:
         print(
-            f"Предупреждение: размер архива {size} байт, ожидалось {DATASET_ZIP_SIZE}."
+            f"Предупреждение: размер архива {size} байт, "
+            f"ожидалось {DATASET_ZIP_SIZE}."
         )
     print(f"Распаковка {archive} → {data_root}")
     return extract_nutrition_zip(archive, data_root)
@@ -265,7 +275,7 @@ def split_train_val_test(
     val_fraction: float,
     seed: int,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Делит train/val/test: val берётся только из train, test не участвует в обучении."""
+    """Делит train/val/test: val из train, test в обучение не входит."""
     work = dish[dish["image_exists"]].copy()
     train_all = work[work["split"] == "train"].reset_index(drop=True)
     test_df = work[work["split"] == "test"].reset_index(drop=True)
@@ -382,7 +392,9 @@ def collate_calories(batch: list[dict]) -> dict:
         "calories": torch.tensor(
             [item["calories"] for item in batch], dtype=torch.float32
         ),
-        "mass": torch.tensor([item["mass"] for item in batch], dtype=torch.float32),
+        "mass": torch.tensor(
+            [item["mass"] for item in batch], dtype=torch.float32
+        ),
         "mass_norm": torch.tensor(
             [item["mass_norm"] for item in batch], dtype=torch.float32
         ),
@@ -390,7 +402,9 @@ def collate_calories(batch: list[dict]) -> dict:
         "dish_id": [item["dish_id"] for item in batch],
     }
     if "input_ids" in batch[0]:
-        out["input_ids"] = torch.stack([item["input_ids"] for item in batch], dim=0)
+        out["input_ids"] = torch.stack(
+            [item["input_ids"] for item in batch], dim=0
+        )
         out["attention_mask"] = torch.stack(
             [item["attention_mask"] for item in batch], dim=0
         )
