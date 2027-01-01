@@ -142,5 +142,9 @@ def resolve_device(cfg: Config):
     import torch
 
     if cfg.DEVICE == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if torch.cuda.is_available():
+            return torch.device("cuda:0")
+        return torch.device("cpu")
+    if cfg.DEVICE == "cuda":
+        return torch.device("cuda:0")
     return torch.device(cfg.DEVICE)

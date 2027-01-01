@@ -66,7 +66,7 @@ def find_data_root(candidates: list[str | Path] | None = None) -> Path | None:
             search.append(child / "data")
             search.append(child / "nutrition")
             if child.is_dir():
-                for nested in child.iterdir():
+                for nested in sorted(child.iterdir()):
                     if nested.is_dir():
                         search.append(nested)
                         search.append(nested / "data")
@@ -150,7 +150,7 @@ def _find_extracted_root(extract_dir: Path) -> Path | None:
     """Находит корень датасета внутри распакованного архива."""
     if is_nutrition_root(extract_dir):
         return extract_dir
-    for child in extract_dir.rglob("dish.csv"):
+    for child in sorted(extract_dir.rglob("dish.csv")):
         if is_nutrition_root(child.parent):
             return child.parent
     return None
@@ -318,7 +318,7 @@ def get_train_transforms(image_size: int, use_aug: bool = True) -> A.Compose:
             ToTensorV2(),
         ]
     )
-    return A.Compose(ops)
+    return A.Compose(ops, seed=42)
 
 
 def get_eval_transforms(image_size: int) -> A.Compose:
@@ -343,6 +343,8 @@ class CaloriesDataset(Dataset):
         max_length: int = 96,
         mass_mean: float = 0.0,
         mass_std: float = 1.0,
+        seed: int = 42,
+        augment: bool = False,
     ):
         self.frame = frame.reset_index(drop=True)
         self.transform = transform
@@ -350,6 +352,13 @@ class CaloriesDataset(Dataset):
         self.max_length = max_length
         self.mass_mean = float(mass_mean)
         self.mass_std = float(mass_std) if float(mass_std) > 1e-6 else 1.0
+        self.seed = int(seed)
+        self.augment = bool(augment)
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        """Запоминает номер эпохи для детерминированных аугментаций."""
+        self.epoch = int(epoch)
 
     def __len__(self) -> int:
         return len(self.frame)
@@ -360,6 +369,9 @@ class CaloriesDataset(Dataset):
         # Шаблон задания: data/images/<dish_id>/rgb.png
         img_path = row["image_path"]
         image = Image.open(img_path).convert("RGB")
+        if self.augment:
+            sample_seed = self.seed + self.epoch * 1_000_003 + int(idx)
+            self.transform.set_random_seed(sample_seed)
         image_t = self.transform(image=np.array(image))["image"]
         text = str(row["ingredients_text"])
         mass = float(row["total_mass"])
@@ -411,6 +423,13 @@ def collate_calories(batch: list[dict]) -> dict:
     return out
 
 
+def seed_worker(worker_id: int) -> None:
+    """Фиксирует random и numpy внутри воркера DataLoader."""
+    worker_seed = torch.initial_seed() % 2**32
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
 def make_loader(
     frame: pd.DataFrame,
     transform: A.Compose,
@@ -428,7 +447,11 @@ def make_loader(
         max_length=cfg.MAX_LENGTH,
         mass_mean=mass_mean,
         mass_std=mass_std,
+        seed=cfg.SEED,
+        augment=bool(shuffle and cfg.USE_AUG),
     )
+    generator = torch.Generator()
+    generator.manual_seed(cfg.SEED)
     return DataLoader(
         dataset,
         batch_size=cfg.BATCH_SIZE,
@@ -436,6 +459,8 @@ def make_loader(
         num_workers=cfg.NUM_WORKERS,
         collate_fn=collate_calories,
         pin_memory=torch.cuda.is_available(),
+        worker_init_fn=seed_worker,
+        generator=generator,
     )
 
 

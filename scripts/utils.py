@@ -11,6 +11,7 @@ import copy
 import os
 import random
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -38,15 +39,18 @@ from scripts.dataset import (
 
 
 def set_seed(seed: int = 42) -> None:
-    """Фиксирует seed для random, numpy, torch и CUDA."""
+    """Фиксирует seed и включает детерминированные алгоритмы PyTorch."""
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+        torch.cuda.set_device(0)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
-    os.environ["PYTHONHASHSEED"] = str(seed)
+    torch.use_deterministic_algorithms(True)
 
 
 class MultimodalCalorieModel(nn.Module):
@@ -316,7 +320,8 @@ class _SimpleTokenizer:
     ) -> dict[str, torch.Tensor]:
         tokens = [self.cls_id]
         for word in str(text).lower().replace(",", " ").split():
-            tokens.append(3 + (abs(hash(word)) % (self.vocab_size - 10)))
+            hashed = zlib.crc32(word.encode("utf-8"))
+            tokens.append(3 + (hashed % (self.vocab_size - 10)))
         tokens.append(self.sep_id)
         if truncation:
             tokens = tokens[:max_length]
@@ -426,6 +431,7 @@ def train(
         )
 
     for epoch in range(1, cfg.EPOCHS + 1):
+        train_loader.dataset.set_epoch(epoch)
         model.train()
         t0 = time.perf_counter()
         running_abs = 0.0
