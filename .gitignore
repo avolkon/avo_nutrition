@@ -1,5 +1,17 @@
-# тяжёлые картинки остаются локально (~1.4 GB)
-data/images/
-artifacts/*.pt
+# тяжёлые картинки и архив датасета остаются локально
+data/
+nutrition.zip
+_nutrition_extract/
+
+# веса модели больше 100 МБ, в git не кладём
+artifacts/*
+!artifacts/.gitkeep
+*.pt
+*.pth
+
 __pycache__/
 .ipynb_checkpoints/
+.pytest_cache/
+.venv/
+*.pyc
+.DS_Store
